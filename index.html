@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Avail — MVP (alpha)</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial;--accent:#2563eb}
+    body{margin:0;background:#f7fafc;color:#0f172a;padding:18px}
+    header{display:flex;gap:12px;align-items:center}
+    h1{margin:0;font-size:20px}
+    .card{background:#fff;border-radius:10px;padding:14px;box-shadow:0 6px 18px rgba(2,6,23,0.06);margin-top:12px}
+    label{display:block;font-size:13px;margin-top:8px}
+    input,select,button,textarea{font-size:14px;padding:8px;border-radius:8px;border:1px solid #e6edf3;width:100%;box-sizing:border-box}
+    .row{display:flex;gap:8px}
+    .col{flex:1}
+    .small{width:140px}
+    .events{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:12px}
+    .event{padding:12px;border-radius:10px;border:1px dashed #e6edf3;background:linear-gradient(180deg,#ffffff, #fbfdff)}
+    .player{display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border-radius:8px;margin-top:6px}
+    .status{padding:6px 8px;border-radius:999px;font-size:12px}
+    .s-yes{background:#dcfce7;color:#064e3b}
+    .s-maybe{background:#fff7ed;color:#92400e}
+    .s-no{background:#fee2e2;color:#991b1b}
+    .controls{display:flex;gap:8px;margin-top:10px}
+    .muted{color:#64748b;font-size:13px}
+    .ghost{background:transparent;border:1px dashed #cbd5e1}
+    footer{margin-top:18px;color:#475569}
+    .inline{display:inline-flex;gap:8px;align-items:center}
+    .pill{padding:6px 10px;border-radius:999px;background:#f1f5f9}
+    .danger{background:#fee2e2;border:1px solid #fecaca}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Avail — MVP (alpha)</h1>
+    <div class="pill muted">Lightweight availability & squad confirmation</div>
+  </header>
+
+  <section class="card" id="createCard">
+    <strong>Create event</strong>
+    <div class="row" style="margin-top:8px">
+      <div class="col">
+        <label>Event name</label>
+        <input id="evtName" placeholder="Saturday Match" />
+      </div>
+      <div class="col small">
+        <label>Date & time</label>
+        <input id="evtDate" type="datetime-local" />
+      </div>
+      <div class="col small">
+        <label>Recurrence</label>
+        <select id="evtRec">
+          <option value="none">None</option>
+          <option value="weekly">Weekly</option>
+        </select>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div class="col small">
+        <label>Deadline (when maybes should convert)</label>
+        <input id="evtDeadline" type="datetime-local" />
+      </div>
+      <div class="col">
+        <label>Add players (name or name,email) — press Enter to add</label>
+        <input id="playerInput" placeholder="e.g. Alex or Jordan,jordan@example.com" />
+      </div>
+    </div>
+    <div class="controls">
+      <button id="createBtn" style="background:var(--accent);color:#fff;border:none">Create event</button>
+      <button id="clearAll" class="ghost">Clear all data</button>
+      <button id="importBtn" class="ghost">Import CSV</button>
+      <button id="exportBtn" class="ghost">Export CSV</button>
+    </div>
+    <div id="help" class="muted" style="margin-top:8px">Core features: recurring events, deadline-based auto-convert of 'Maybe' to 'Confirmed', quick player adds, CSV export for squads. All data stored locally (localStorage).</div>
+  </section>
+
+  <section id="eventsArea" class="events"></section>
+
+  <footer class="muted">Tip: open this page on a phone and share the URL — players can use the same page to toggle their availability. Auto-convert occurs when the page is open (timer checks every 10s).</footer>
+
+  <script>
+    // Simple in-page MVP using localStorage. Single-file for easy hosting.
+    const STORAGE_KEY = 'avail.events.v1';
+    let events = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+
+    // Utilities
+    function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(events)); }
+    function uid(){ return Math.random().toString(36).slice(2,9); }
+    function nowISO(){ return new Date().toISOString(); }
+
+    // DOM refs
+    const evtName = document.getElementById('evtName');
+    const evtDate = document.getElementById('evtDate');
+    const evtRec = document.getElementById('evtRec');
+    const evtDeadline = document.getElementById('evtDeadline');
+    const playerInput = document.getElementById('playerInput');
+    const createBtn = document.getElementById('createBtn');
+    const eventsArea = document.getElementById('eventsArea');
+    const clearAll = document.getElementById('clearAll');
+    const exportBtn = document.getElementById('exportBtn');
+    const importBtn = document.getElementById('importBtn');
+
+    // Render
+    function render(){
+      eventsArea.innerHTML = '';
+      events.forEach(e=> eventsArea.appendChild(renderEventCard(e)));
+    }
+
+    function renderEventCard(e){
+      const div = document.createElement('div'); div.className='event';
+      const when = new Date(e.when);
+
+      const heading = document.createElement('div'); heading.innerHTML = <strong>${escapeHtml(e.name)}</strong> <div class="muted" style="font-size:12px">${when.toLocaleString()} ${e.recurrence && e.recurrence!=='none'? ' · '+e.recurrence : ''}</div>;
+      div.appendChild(heading);
+
+      // deadline countdown
+      const dl = document.createElement('div'); dl.className='muted'; dl.style.marginTop='8px';
+      div.appendChild(dl);
+
+      // players list
+      const list = document.createElement('div');
+      e.players.forEach(p=>{
+        const pDiv = document.createElement('div'); pDiv.className='player';
+        pDiv.innerHTML = <div><strong>${escapeHtml(p.name)}</strong><div class="muted" style="font-size:12px">${p.email||''}</div></div>;
+        const status = document.createElement('div'); status.className='status '+(p.status==='yes'?'s-yes':p.status==='maybe'?'s-maybe':'s-no');
+        status.textContent = p.status.toUpperCase();
+        status.title = 'Click to cycle Yes → Maybe → No';
+        status.style.cursor='pointer';
+        status.onclick = ()=>{ p.status = cycleStatus(p.status); save(); render(); };
+        pDiv.appendChild(status);
+        list.appendChild(pDiv);
+      });
+      div.appendChild(list);
+
+      // Controls
+      const ctr = document.createElement('div'); ctr.className='controls';
+      const convertBtn = document.createElement('button'); convertBtn.textContent='Convert MAYBE → YES'; convertBtn.onclick=()=>{ convertMaybes(e.id); };
+      const autoLabel = document.createElement('label'); autoLabel.className='inline'; autoLabel.style.marginLeft='6px';
+      const autoChk = document.createElement('input'); autoChk.type='checkbox'; autoChk.checked = !!e.autoConvert; autoChk.onchange = ()=>{ e.autoConvert = autoChk.checked; save(); };
+      autoLabel.appendChild(autoChk); autoLabel.appendChild(document.createTextNode('Auto on deadline'));
+
+      const editBtn = document.createElement('button'); editBtn.textContent='Edit'; editBtn.onclick=()=> openEditor(e.id);
+      const exportBtn = document.createElement('button'); exportBtn.textContent='Export squad'; exportBtn.onclick=()=> exportSquad(e.id);
+
+      ctr.appendChild(convertBtn); ctr.appendChild(autoLabel); ctr.appendChild(editBtn); ctr.appendChild(exportBtn);
+      div.appendChild(ctr);
+
+      // single-event editor area (hidden by default)
+      const editor = document.createElement('div'); editor.style.marginTop='8px';
+      editor.innerHTML = `
+        <div class="muted">Deadline: <span id="dln_${e.id}"></span></div>
+        <div style="margin-top:8px" class="row">
+          <input id="addp_${e.id}" placeholder="Add player (name or name,email)" />
+          <button id="addb_${e.id}">Add</button>
+        </div>
+      `;
+      div.appendChild(editor);
+
+      // attach dynamic bits
+      const dlnSpan = editor.querySelector('#dln_'+e.id);
+      const addp = editor.querySelector('#addp_'+e.id);
+      const addb = editor.querySelector('#addb_'+e.id);
+      addb.onclick = ()=>{ if(!addp.value.trim()) return; addPlayerToEvent(e.id, addp.value.trim()); addp.value=''; };
+
+      // live countdown/updater
+      function updateCountdown(){
+        const dlDate = e.deadline ? new Date(e.deadline) : null;
+        if(!dlDate){ dlnSpan.textContent = 'no deadline set'; dl.textContent=''; return; }
+        const diff = dlDate - new Date();
+        if(diff<=0){ dlnSpan.textContent = 'DEADLINE passed'; dl.textContent = 'Deadline passed';
+          if(e.autoConvert){ convertMaybes(e.id); }
+        } else {
+          dlnSpan.textContent = formatDuration(diff) + ' left';
+          dl.textContent = 'Deadline: ' + new Date(e.deadline).toLocaleString();
+        }
+      }
+      updateCountdown();
+      // run update every time render occurs — a global timer will also update
+      return div;
+    }
+
+    // helpers
+    function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;" })[c]); }
+    function cycleStatus(s){ return s==='yes'?'maybe':s==='maybe'?'no':'yes'; }
+    function formatDuration(ms){
+      const s = Math.floor(ms/1000);
+      const d = Math.floor(s/86400); const h = Math.floor((s%86400)/3600); const m = Math.floor((s%3600)/60);
+      let parts=[]; if(d) parts.push(d+'d'); if(h) parts.push(h+'h'); if(m) parts.push(m+'m'); if(!parts.length) parts.push((s%60)+'s');
+      return parts.join(' ');
+    }
+
+    // actions
+    createBtn.onclick = ()=>{
+      const name = evtName.value.trim(); const when = evtDate.value; const rec = evtRec.value; const ddl = evtDeadline.value;
+      if(!name || !when){ alert('Please give event name and date/time'); return; }
+      const e = { id: uid(), name, when: new Date(when).toISOString(), recurrence: rec, deadline: ddl?new Date(ddl).toISOString():null, autoConvert: true, players: [] };
+      // if playerInput has comma-separated list or single
+      if(playerInput.value.trim()){
+        const parts = playerInput.value.split(/\n|;/).map(s=>s.trim()).filter(Boolean);
+        parts.forEach(p=>{
+          const parts2 = p.split(','); e.players.push({ id: uid(), name: parts2[0].trim(), email: parts2[1]?parts2[1].trim():'', status:'maybe' });
+        });
+      }
+      events.push(e); save(); render(); evtName.value=''; evtDate.value=''; playerInput.value=''; evtDeadline.value='';
+    };
+
+    playerInput.addEventListener('keypress', (ev)=>{ if(ev.key==='Enter'){ createBtn.click(); } });
+
+    function addPlayerToEvent(eid, val){
+      const e = events.find(x=>x.id===eid); if(!e) return; const parts = val.split(','); e.players.push({ id: uid(), name: parts[0].trim(), email: parts[1]?parts[1].trim():'', status:'maybe' }); save(); render(); }
+
+    function openEditor(eid){ const e = events.find(x=>x.id===eid); if(!e) return; const newName = prompt('Edit name', e.name); if(newName!==null){ e.name = newName.trim() || e.name; save(); render(); } }
+
+    function convertMaybes(eid){ const e = events.find(x=>x.id===eid); if(!e) return; e.players.forEach(p=>{ if(p.status==='maybe') p.status='yes'; }); save(); render(); alert('Converted MAYBE → YES for '+e.name); }
+
+    function exportSquad(eid){ const e = events.find(x=>x.id===eid); if(!e) return; const confirmed = e.players.filter(p=>p.status==='yes'); const csv = ['Name,Email,Status', ...confirmed.map(p=>"${p.name.replace(/"/g,'""')}","${p.email}","yes")].join('\n'); downloadFile(csv, ${e.name.replace(/\s+/g,'_')}_squad.csv); }
+
+    function downloadFile(text, filename){ const blob = new Blob([text], {type:'text/csv'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url); }
+
+    function exportAll(){ const rows = ['Event,Date,Player,Email,Status']; events.forEach(e=>{ eventsForExport(e).forEach(r=>rows.push(r)); }); downloadFile(rows.join('\n'), 'avail_export.csv'); }
+    function eventsForExport(e){ return e.players.map(p=>"${e.name}","${e.when}","${p.name}","${p.email}","${p.status}"); }
+
+    exportBtn.onclick = ()=> exportAll();
+    importBtn.onclick = ()=>{
+      const t = prompt('Paste CSV (Event,Date,Player,Email,Status) or simple name,email lines'); if(!t) return;
+      const lines = t.split('\n').map(s=>s.trim()).filter(Boolean);
+      // simple heuristic import: if first line contains commas and header-like, try structured import
+      lines.forEach(line=>{
+        const cols = line.split(',').map(s=>s.replace(/^\"|\"$/g,'').trim());
+        if(cols.length>=3){ // assume Event,Date,Player
+          const evName = cols[0] || 'Imported Event'; const evDate = cols[1] || new Date().toISOString();
+          let ev = events.find(x=>x.name===evName && x.when===evDate);
+          if(!ev){ ev = { id: uid(), name: evName, when: new Date(evDate).toISOString(), recurrence:'none', deadline:null, autoConvert:true, players:[] }; events.push(ev); }
+          ev.players.push({ id: uid(), name: cols[2]||'Player', email: cols[3]||'', status: (cols[4]||'maybe').toLowerCase() });
+        } else { // simple name,email line
+          const parts = line.split(','); if(!events.length){ events.push({ id: uid(), name:'Imported Event', when: new Date().toISOString(), recurrence:'none', deadline:null, autoConvert:true, players:[] }); }
+          events[0].players.push({ id: uid(), name: parts[0].trim(), email: parts[1]?parts[1].trim():'', status:'maybe' });
+        }
+      });
+      save(); render(); alert('Import complete');
+    };
+
+    clearAll.onclick = ()=>{ if(confirm('Clear all Avail data? This cannot be undone.')){ events=[]; save(); render(); } };
+
+    // auto-check deadlines periodically
+    setInterval(()=>{
+      let changed=false;
+      events.forEach(e=>{
+        if(e.deadline){ const d = new Date(e.deadline); if(d - new Date() <= 0 && e.autoConvert && e.players.some(p=>p.status==='maybe')){ e.players.forEach(p=>{ if(p.status==='maybe') p.status='yes'; }); changed=true; }
+        }
+      });
+      if(changed){ save(); render(); }
+    }, 10000);
+
+    // initial render
+    render();
+
+    // small helpers for demo
+    function downloadDemo(){ const demo = [{ id: uid(), name:'Saturday Friendly', when:new Date(Date.now()+3*24*3600*1000).toISOString(), recurrence:'weekly', deadline:new Date(Date.now()+2*24*3600*1000).toISOString(), autoConvert:true, players:[{id:uid(),name:'Alex',email:'alex@example.com',status:'maybe'},{id:uid(),name:'Jordan',email:'',status:'yes'},{id:uid(),name:'Sam',email:'sam@example.com',status:'no'}] }]; events = demo; save(); render(); }
+
+    // create demo data when first time
+    if(!events.length){ downloadDemo(); }
+
+    // small CSV export for whole app
+    function downloadFile(text, filename){ const blob = new Blob([text], {type:'text/csv'}); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url); }
+
+  </script>
+</body>
+</html>
